@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 
 const useStore = create<{ setActiveSection: (s: string) => void }>((set) => ({
@@ -38,6 +38,23 @@ function ConnectionsSection() {
   // the connect attempt.)
   const handleGbpConnect = () => {
     window.location.assign("/api/auth/gbp/start");
+  };
+
+  const queryClient = useQueryClient();
+
+  const handleDisconnect = async (id: string) => {
+    if (!confirm("Disconnect this account? This removes it from the app.")) return;
+    try {
+      const res = await fetch(`/api/connections?id=${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Failed to disconnect");
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: ["connections"] });
+    } catch {
+      alert("Failed to disconnect");
+    }
   };
 
   const hasApiKey = settings?.COMPOSIO_API_KEY;
@@ -108,7 +125,18 @@ function ConnectionsSection() {
                 </div>
                 <div className="text-right">
                   {anyConnected ? (
-                    <span className="badge badge-success">{conns.length} Connected</span>
+                    <div className="flex items-center gap-2">
+                      <span className="badge badge-success">{conns.length} Connected</span>
+                      {platform.id === "google_business" && (
+                        <button
+                          className="btn-secondary text-xs"
+                          onClick={handleGbpConnect}
+                          title="Re-run Google authorization to refresh this connection"
+                        >
+                          Reconnect
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     platform.id === "google_business" ? (
                       <button
@@ -158,6 +186,13 @@ function ConnectionsSection() {
                         <span className={`badge ${c.status === "connected" || c.status === "ACTIVE" ? "badge-success" : c.status === "initializing" ? "badge-warn" : "badge-muted"}`}>
                           {c.status}
                         </span>
+                        <button
+                          className="text-xs text-red-400 hover:text-red-300 underline"
+                          onClick={() => handleDisconnect(c.id)}
+                          title="Disconnect this account"
+                        >
+                          Disconnect
+                        </button>
                       </div>
                     </div>
                   ))}

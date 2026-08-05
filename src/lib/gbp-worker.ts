@@ -3,6 +3,7 @@ import {
   GBP_PLATFORM,
   getValidAccessToken,
   createGbpPost,
+  listGbpAccounts,
   GbpPostInput,
 } from "@/lib/gbp";
 
@@ -36,18 +37,32 @@ export async function postToGbp(
     return { status: "not_connected", detail: "No connected Google Business profile" };
   }
 
+  // Hoisted so the catch block can read them for self-healing.
+  let meta: {
+    accountId?: string;
+    defaultLocationId?: string;
+    accountName?: string;
+    locations?: Array<{ locationId: string; title: string }>;
+  } = {};
+  let accountId: string | undefined;
+  let locationId: string | undefined;
+
   try {
     const accessToken = await getValidAccessToken(conn);
-    const meta = JSON.parse(conn.accountName || "{}") as {
-      accountId?: string;
-      defaultLocationId?: string;
-      accountName?: string;
-      locations?: Array<{ locationId: string; title: string }>;
-    };
-    const accountId = meta.accountId;
-    const locationId = locationIdOverride || meta.defaultLocationId;
-    if (!accountId || !locationId) {
-      return { status: "error", detail: "Connection missing accountId or locationId" };
+    meta = JSON.parse(conn.accountName || "{}") as typeof meta;
+    locationId = locationIdOverride || meta.defaultLocationId;
+    if (!locationId) {
+      return { status: "error", detail: "Connection missing defaultLocationId" };
+    }
+
+    // Self-heal: the stored accountId may be a guessed candidate (e.g. a "fid"
+    // or "Adwords_" value). If the live publish fails because the account path
+    // is wrong (404/403), discover the authoritative accountId from Google and
+    // retry once. Each attempt is a real network call, so this only runs on a
+    // genuine failure path — never for dry-run.
+    accountId = meta.accountId;
+    if (!accountId) {
+      return { status: "error", detail: "Connection missing accountId" };
     }
 
     const res = await createGbpPost(accessToken, accountId, locationId, input, dryRun);
@@ -69,9 +84,42 @@ export async function postToGbp(
         }),
       };
     }
+
     return { status: "success", post_name: res.name };
   } catch (err) {
-    return { status: "error", detail: String(err).slice(0, 300) };
+    const message = String(err).slice(0, 400);
+    // Self-heal only on a real publish attempt (not dry-run) when the account
+    // path is rejected. Re-discover the authoritative accountId and retry once.
+    const isAccountPathFailure =
+      /404|403|account|not found|permission/i.test(message);
+    if (dryRun || !isAccountPathFailure || locationIdOverride) {
+      return { status: "error", detail: message };
+    }
+    try {
+      const token2 = await getValidAccessToken(conn);
+      const accounts = await listGbpAccounts(token2);
+      if (accounts.length === 0) {
+        return { status: "error", detail: `${message} | auto-discovery found no GBP accounts` };
+      }
+      const realAccountId = accounts[0].id;
+      // Persist the corrected accountId so future posts don't re-trigger healing.
+      const updatedMeta = { ...JSON.parse(conn.accountName || "{}"), accountId: realAccountId };
+      await db.connection.update({
+        where: { id: conn.id },
+        data: { accountName: JSON.stringify(updatedMeta) },
+      });
+      const retry = await createGbpPost(token2, realAccountId, locationId!, input, false);
+      return {
+        status: "success",
+        post_name: retry.name,
+        detail: `accountId auto-corrected ${meta.accountId} → ${realAccountId}`,
+      };
+    } catch (healErr) {
+      return {
+        status: "error",
+        detail: `${message} | auto-heal failed: ${String(healErr).slice(0, 200)}`,
+      };
+    }
   }
 }
 

@@ -187,6 +187,33 @@ async function postToPlatform(
   }
 
   const toolkit = PLATFORM_TOOLKITS[platform];
+  // Facebook is a DIRECT Graph API integration (bypassing Composio's managed
+  // FB app, which issues PRIVATE/user tokens that cannot post to a Page feed).
+  // Route to the direct worker, mirroring the google_business → gbp-worker path.
+  if (platform === "facebook") {
+    const { postToFb } = await import("./fb-worker");
+    const r = await postToFb(
+      "",
+      {
+        text: req.text,
+        link_url: req.link_url,
+        media_url: req.media_url,
+      },
+      undefined,
+      dryRun
+    );
+    return {
+      platform,
+      post_id: r.post_name || null,
+      status:
+        r.status === "success"
+          ? "success"
+          : r.status === "not_connected"
+          ? "not_connected"
+          : "error",
+      detail: r.detail || undefined,
+    };
+  }
   // GBP is a DIRECT Google integration (no Composio toolkit) — route it to the worker.
   if (platform === "google_business") {
     const { postToGbp } = await import("./gbp-worker");
@@ -248,12 +275,6 @@ async function postToPlatform(
     input.visibility = "PUBLIC";
     input.lifecycleState = "PUBLISHED";
     if (req.link_url) input.commentary = `${req.text}\n\n${req.link_url}`;
-  } else if (platform === "facebook") {
-    const pageId = await getConnectionMeta(accountId, "pageId");
-    input.message = req.text;
-    if (pageId) input.page_id = pageId;
-    if (req.link_url) input.link = req.link_url;
-    if (req.media_url) input.link = req.media_url;
   } else if (platform === "x") {
     input.text = req.text;
   } else if (platform === "instagram") {
