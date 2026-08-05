@@ -9,7 +9,7 @@ const useStore = create<{ setActiveSection: (s: string) => void }>((set) => ({
 
 
 const PLATFORMS = [
-  { id: "facebook", name: "Facebook", color: "#1877F2", provider: "composio" },
+  { id: "facebook", name: "Facebook", color: "#1877F2", provider: "native" },
   { id: "instagram", name: "Instagram", color: "#E4405F", provider: "composio" },
   { id: "twitter", name: "Twitter / X", color: "#1DA1F2", provider: "composio" },
   { id: "linkedin", name: "LinkedIn", color: "#0A66C2", provider: "composio" },
@@ -38,6 +38,12 @@ function ConnectionsSection() {
   // the connect attempt.)
   const handleGbpConnect = () => {
     window.location.assign("/api/auth/gbp/start");
+  };
+
+  // Facebook uses a DIRECT Meta OAuth flow (our own app, so we can obtain a
+  // page-access token). Same-tab navigation avoids popup blockers.
+  const handleFbConnect = () => {
+    window.location.assign("/api/auth/facebook/start");
   };
 
   const queryClient = useQueryClient();
@@ -136,6 +142,15 @@ function ConnectionsSection() {
                           Reconnect
                         </button>
                       )}
+                      {platform.id === "facebook" && (
+                        <button
+                          className="btn-secondary text-xs"
+                          onClick={handleFbConnect}
+                          title="Re-authorize Facebook (refreshes the page-access token)"
+                        >
+                          Reconnect
+                        </button>
+                      )}
                     </div>
                   ) : (
                     platform.id === "google_business" ? (
@@ -145,6 +160,14 @@ function ConnectionsSection() {
                         title="Connect via Google (Business Profile)"
                       >
                         Connect GBP
+                      </button>
+                    ) : platform.id === "facebook" ? (
+                      <button
+                        className="btn-secondary text-xs"
+                        onClick={handleFbConnect}
+                        title="Sign in with Facebook and authorize the RHS Page"
+                      >
+                        Connect Facebook
                       </button>
                     ) : (
                       <button
